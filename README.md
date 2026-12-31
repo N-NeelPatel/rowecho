@@ -1,100 +1,117 @@
-# RowEcho
+<p align="center">
+  <img src="docs/assets/rowecho-cover.svg" alt="RowEcho — see what your API actually did. Git diff for backend requests." width="960">
+</p>
 
-**See what your API actually did.**
+<p align="center">
+  <a href="https://github.com/N-NeelPatel/rowecho/actions/workflows/ci.yml"><img src="https://github.com/N-NeelPatel/rowecho/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-ff90e8?labelColor=222222" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/python-3.10%2B-f4a261?labelColor=222222" alt="Python 3.10 or newer">
+</p>
 
-Git diff for backend requests.
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#see-it-in-action">Demo</a> ·
+  <a href="#use-it-with-coding-agents">Coding agents</a> ·
+  <a href="docs/usage.md">Documentation</a> ·
+  <a href="#contributing">Contribute</a>
+</p>
 
-![Actual RowEcho dashboard demo: synthetic checkout retry, capture, and interactive row filters](docs/assets/rowecho-demo.gif)
+**Git diff for backend requests.** A `200 OK` response tells you the request succeeded, but not what it changed. RowEcho compares selected PostgreSQL tables before and after a local action, then shows the inserts, updates and deletes as a visual, field-level diff or machine-readable JSON.
 
-*Real browser recording of the synthetic checkout demo. The deliberately faulty fixture inserts a duplicate payment.*
-
-A successful API response doesn't tell you what actually changed. RowEcho takes a before/after snapshot of selected small PostgreSQL test tables, executes your command, and produces a field-level interactive report and JSON.
+No account. No cloud service. No application instrumentation. Values redacted by default.
 
 ## Quick start
 
-With [uv](https://docs.astral.sh/uv/getting-started/installation/) installed and Python 3.10+ available, install directly from GitHub in one command (not PyPI):
+With [uv](https://docs.astral.sh/uv/getting-started/installation/) and Python 3.10+ available, install directly from GitHub (not PyPI):
 
 ```sh
 uv tool install 'rowecho[postgres] @ git+https://github.com/N-NeelPatel/rowecho.git'
 ```
 
-Launch `rowecho ui`, then select **Try checkout demo**. No PostgreSQL instance needed for the demo.
-
-Alternatively, clone and run the dependency-free demo with Python 3.10+:
-
 ```sh
-git clone https://github.com/N-NeelPatel/rowecho.git
-cd rowecho
-python -m rowecho ui
-```
-
-The command starts an ephemeral localhost-only HTTP server and prints the URL, opening your browser if available. Click **Try checkout demo** to see an end-to-end synthetic HTTP request and before/after diff without PostgreSQL. Stop the server with Ctrl+C. Use `--no-open` if you prefer opening the printed URL yourself.
-
-For a real local PostgreSQL-backed application, install the optional dependency once:
-
-```sh
-python -m venv .venv
-source .venv/bin/activate
-pip install -e '.[postgres]'
 rowecho ui
 ```
 
-1. Enter the isolated local test database DSN and confirm local-dev use.
-2. Find and select up to 10 primary-key tables. All values are redacted unless you opt to reveal a column.
-3. Enter an HTTP method, a loopback URL with explicit port (1024–65535), and optional JSON body. Capture, then download standalone HTML or JSON.
+Click **Try checkout demo**. The built-in demo needs no database server, API key or external service. If you don't have uv, see the [dependency-free clone and run instructions](docs/usage.md#quick-start).
 
-The browser dashboard does not send commands or follow redirects. Only plain HTTP on IPv4 loopback is supported for target requests; the UI excludes its own port. Requests have a 16 KiB body, a 32 KiB response-header limit, and a 10-second deadline; response bodies are not retained. The UI caps each table at 1,000 rows and each report at 2 MiB. Credentials are only held in the form and transient API request, never written to disk, URLs, logs or reports. Clear the form or close the tab when done. Local host, origin and per-process request-token checks prevent cross-site browser requests. This is not a sandbox or production security boundary.
+## See it in action
 
-## CLI demo in 10 seconds
+<p align="center">
+  <img src="docs/assets/rowecho-demo.gif" alt="Real RowEcho browser demo: checkout retry returns HTTP 200, showing a changed order, an extra payment and interactive diff filters." width="760">
+</p>
 
-With Python 3.10+, no extra dependencies:
+A deliberately faulty synthetic checkout retry returns HTTP 200. Here's what actually happened:
 
-```sh
-python -m rowecho demo --output demo.html
+| Table | Change | Detail |
+| --- | --- | --- |
+| `orders` | Updated | Status: `pending` → `paid` |
+| `payments` | Inserted | A second payment for the same event |
+
+The demo's explicit fixture assertion detects the duplicate payment. RowEcho shows what changed; it does not infer every possible business invariant in your own application.
+
+## Why RowEcho?
+
+- **Debug backend behavior**, not just response codes. Inspect row-level and field-level changes without adding instrumentation to your application.
+- **Check idempotency.** Replay a test request or webhook and use `--fail-on-change` to catch unexpected additional changes.
+- **Make verification visible.** Filter inserts, updates and deletes in a local dashboard; save standalone HTML or JSON for a reproducible bug report.
+- **Give agents real evidence.** Let coding agents inspect machine-readable database changes rather than guessing what a request did.
+
+## How it works
+
+```text
+  Before snapshot     →     Authorized local action     →     After snapshot
+          │                                                         │
+          └──────────────────── compare by primary key ────────────┘
+                                  ↓
+                       Visual diff / JSON report
 ```
 
-Open demo.html. A simulated checkout retry makes a real local HTTP request and writes an isolated SQLite fixture. It intentionally creates a duplicate payment; the report shows that explicit fixture assertion failing. No PostgreSQL, credentials, network access or setup needed for the demo beyond local loopback.
+Use a disposable local PostgreSQL test database. In the dashboard, connect with a read-only capture role, choose up to 10 primary-key tables, and run an HTTP request against your local test service. RowEcho compares the resulting net changes.
 
-## Test a real local PostgreSQL-backed app
+For automation, the CLI can wrap an explicitly supplied command:
 
 ```sh
-python -m venv .venv
-source .venv/bin/activate
-pip install -e '.[postgres]'
 export ROWECHO_DSN='postgresql://localhost/my_test_database'
 rowecho run --local-dev --table public.orders --table public.payments \
   --show public.orders.status --output checkout.html -- \
   curl --fail-with-body -sS -X POST http://127.0.0.1:8000/checkout
 ```
 
-Use a read-only database role for capture, a disposable test database, and non-sensitive local request data. Only an explicitly supplied command runs; it executes with your own permissions, not in a sandbox. The tool doesn't collect command arguments, command output, credentials or raw primary keys in the reports. By default every cell is redacted; opt in to a non-sensitive column with `--show schema.table.column`. Column and table names are visible. Reports are private files with HTML and companion JSON. Do not share sensitive data even if it appears in a local report.
+This creates a standalone HTML report and a companion JSON file. Column values stay redacted unless explicitly selected for display.
 
-`--fail-on-change` exits 1 on any detected row change, useful in a test for idempotency. The demo deliberately shows a failing business invariant; running demo itself exits 0 because report creation succeeded.
+## Use it with coding agents
 
-## For coding agents and CI
-
-The same CLI works without interactive prompts. Use `--json` for one machine-readable JSON object on stdout (no HTML/JSON files generated):
+Coding agents such as Codex and Claude Code can use RowEcho directly through the CLI, without a browser or extra service:
 
 ```sh
 rowecho demo --json
+```
+
+For a real local test, set `ROWECHO_DSN` in the environment and use `--json` to emit one machine-readable JSON object on stdout:
+
+```sh
 rowecho run --local-dev --table public.orders --max-rows 250 --json -- \
   curl --fail-with-body -sS -X POST http://127.0.0.1:8000/test-checkout
 ```
 
-Set `ROWECHO_DSN` in the environment, never in logs or command arguments. Select a disposable local test database, not production. Exit 0 means capture succeeded; exit 1 means the command or requested change gate failed (the JSON report is still emitted); exit 2 means an error and stderr provides the message. The command may already have changed data, so do not retry blindly.
+Agents can read `events[].kind`, `events[].table` and `events[].changes`, then use the result as evidence in their tests and reports. See [agent instructions](AGENTS.md) and the [RowEcho skill](skills/rowecho/SKILL.md) for exact output, exit codes and safety guidance.
 
-See [AGENTS.md](AGENTS.md) for machine-readable flow and safety guidance, and [the RowEcho skill](skills/rowecho/SKILL.md) for Codex or Claude Code. No extra agent-specific service is required.
+## What RowEcho does not do
 
-## Boundaries
+RowEcho is an early-stage, local-development tool, not a production observability service or a sandbox. It compares net changes in selected small primary-key tables; concurrent writes cannot be attributed to a particular action, and transient or delayed effects may be missed. It does not roll back the action. The dashboard only targets local loopback HTTP services. Use a disposable database with non-sensitive test data, and review any command before running it.
 
-- Loopback PostgreSQL only. Explicit `--local-dev`, selected 1–10 small tables; default 1,000 rows/table, maximum 10,000. Exceeding cap fails rather than truncating.
-- Primary keys required, including composite keys. No primary key: entire capture refuses. Snapshots use read-only repeatable-read transactions. Schema/table changes out of scope.
-- Only net row changes observed between two snapshots. Concurrent writes cannot be attributed; transient or asynchronously delayed effects may not appear. Wait for all work in the supplied command. No production database support.
-- No database rollback, generic duplicate inference, network tracing or automated test generation yet.
-- SQLite demo verifies actual HTTP and data flow; connecting to PostgreSQL requires psycopg and a real local server. The optional integration tests expect ROWECHO_TEST_DSN to refer to a disposable PostgreSQL database. Both the CLI and browser API capture were integration-tested with PostgreSQL 16.2.
-- A command may fail or time out after making changes; no rollback is implied. Timeout produces no report. Nonzero return produces report and exits 1.
-- Early-stage software, MIT licensed. Use only on a disposable local development database.
+See the [full usage guide](docs/usage.md#boundaries) for row caps, network limits, privacy, error behavior and test commands.
 
-Run tests: `python -m unittest discover -s tests -v`.
+## Contributing
 
-Optional browser smoke test: `pip install playwright && playwright install chromium && python tests/browser_smoke.py`.
+Have a real backend-testing use case? Try RowEcho and [open an issue](https://github.com/N-NeelPatel/rowecho/issues) with a reproduction, expected output or workflow suggestion. Focused fixes and tests are welcome.
+
+```sh
+python -m unittest discover -s tests -v
+```
+
+See [development and integration test instructions](docs/usage.md#boundaries) for PostgreSQL and browser tests.
+
+## License
+
+[MIT](LICENSE).
