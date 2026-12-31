@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rowecho"
+version = "0.1.0"
+description = "Git diff for backend requests"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+license = "MIT"
+license-files = ["LICENSE"]
+
+[project.optional-dependencies]
+postgres = ["psycopg[binary]>=3.2,<4"]
+
+[project.scripts]
+rowecho = "rowecho.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["rowecho*"]
+
+[project.urls]
+Repository = "https://github.com/N-NeelPatel/rowecho"
