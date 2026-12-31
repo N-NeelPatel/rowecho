@@ -107,15 +107,20 @@ def run(args):
     report = {"label":"Local request", "demo":False, "result":f"Command exit {completed.returncode}",
               "duration_ms":elapsed, "tables":sorted(before), "events":make_diff(before,after,show,secrets.token_bytes(32)),
               "checks":[]}
-    save_report(args.output, report)
-    print(f"{len(report['events'])} changed rows")
+    if args.json:
+        print(json.dumps(report, ensure_ascii=True))
+    else:
+        save_report(args.output or "rowecho.html", report)
+        print(f"{len(report['events'])} changed rows")
     return 1 if completed.returncode or (args.fail_on_change and report["events"]) else 0
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="rowecho", description="Git diff for backend actions")
     subs = parser.add_subparsers(dest="mode", required=True)
     d = subs.add_parser("demo", help="Run synthetic checkout retry and generate interactive report")
-    d.add_argument("--output", default="rowecho-demo.html")
+    d_mode = d.add_mutually_exclusive_group()
+    d_mode.add_argument("--output", help="Create HTML and companion JSON report (default: rowecho-demo.html)")
+    d_mode.add_argument("--json", action="store_true", help="Write only machine-readable JSON to stdout")
     u = subs.add_parser("ui", help="Open local browser dashboard")
     u.add_argument("--port",type=int,default=0)
     u.add_argument("--no-open",action="store_true")
@@ -124,7 +129,9 @@ def main(argv=None):
     r.add_argument("--show", action="append", default=[])
     r.add_argument("--max-rows", type=int, default=1000)
     r.add_argument("--timeout", type=float, default=30)
-    r.add_argument("--output", default="rowecho.html")
+    r_mode = r.add_mutually_exclusive_group()
+    r_mode.add_argument("--output", help="Create HTML and companion JSON report (default: rowecho.html)")
+    r_mode.add_argument("--json", action="store_true", help="Write only machine-readable JSON to stdout")
     r.add_argument("--local-dev", action="store_true")
     r.add_argument("--fail-on-change", action="store_true")
     r.add_argument("command", nargs=argparse.REMAINDER)
@@ -136,7 +143,11 @@ def main(argv=None):
                 raise CaptureError("Port must be between 0 and 65535.")
             return serve(args.port,not args.no_open)
         if args.mode == "demo":
-            save_report(args.output, demo())
+            report = demo()
+            if args.json:
+                print(json.dumps(report, ensure_ascii=True))
+            else:
+                save_report(args.output or "rowecho-demo.html", report)
             return 0
         if not 0 < args.timeout <= 300:
             raise CaptureError("Timeout must be between 0 and 300 seconds.")

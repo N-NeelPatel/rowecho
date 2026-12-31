@@ -67,6 +67,47 @@ class DiffTests(unittest.TestCase):
             self.assertTrue(path.with_suffix(".json").is_file())
             self.assertEqual(subprocess.run(args, capture_output=True).returncode,2)
 
+    def test_demo_json_only_stdout(self):
+        result = subprocess.run([sys.executable,"-m","rowecho","demo","--json"],capture_output=True)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(result.stderr,b"")
+        report=json.loads(result.stdout)
+        self.assertTrue(report["demo"])
+        self.assertEqual(report["result"],"HTTP 200 OK")
+        self.assertEqual(len(report["events"]),2)
+
+    def test_json_output_option_conflict(self):
+        result=subprocess.run([sys.executable,"-m","rowecho","demo","--json","--output","x.html"],capture_output=True)
+        self.assertEqual(result.returncode,2)
+        self.assertEqual(result.stdout,b"")
+
+    @unittest.skipUnless(os.environ.get("ROWECHO_TEST_DSN"), "No disposable PostgreSQL DSN configured")
+    def test_real_postgres_json_cli(self):
+        import uuid
+        import psycopg
+        from psycopg import sql
+        dsn=os.environ["ROWECHO_TEST_DSN"]
+        schema="json_"+uuid.uuid4().hex
+        with psycopg.connect(dsn,autocommit=True) as conn:
+            q=sql.Identifier(schema)
+            conn.execute(sql.SQL("CREATE SCHEMA {}").format(q))
+            try:
+                conn.execute(sql.SQL("CREATE TABLE {}.orders(id int PRIMARY KEY,status text,secret text)").format(q))
+                conn.execute(sql.SQL("INSERT INTO {}.orders VALUES(1,'pending','private-old')").format(q))
+                child = f"""import os,psycopg; c=psycopg.connect(os.environ['ROWECHO_DSN']); c.execute("UPDATE {schema}.orders SET status='paid',secret='private-new'"); c.commit(); print('ignored-output')"""
+                command=[sys.executable,"-m","rowecho","run","--local-dev","--table",schema+".orders","--show",schema+".orders.status","--json","--fail-on-change","--",sys.executable,"-c",child]
+                result=subprocess.run(command,env=dict(os.environ,ROWECHO_DSN=dsn),capture_output=True)
+                self.assertEqual(result.returncode,1,result.stderr)
+                data=json.loads(result.stdout)
+                changes={x["column"]:x for x in data["events"][0]["changes"]}
+                self.assertEqual(changes["status"]["after"],"paid")
+                self.assertEqual(changes["secret"]["after"],"[redacted]")
+                self.assertEqual(result.stderr,b"")
+                for forbidden in [dsn,"private-old","private-new","ignored-output"]:
+                    self.assertNotIn(forbidden,result.stdout.decode())
+            finally:
+                conn.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(q))
+
     @unittest.skipUnless(os.environ.get("ROWECHO_TEST_DSN"), "No disposable PostgreSQL DSN configured")
     def test_postgres_fixture(self):
         import psycopg

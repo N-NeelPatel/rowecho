@@ -4,11 +4,23 @@
 
 Git diff for backend requests.
 
+![Actual RowEcho dashboard demo: synthetic checkout retry, capture, and interactive row filters](docs/assets/rowecho-demo.gif)
+
+*Real browser recording of the synthetic checkout demo. The deliberately faulty fixture inserts a duplicate payment.*
+
 A successful API response doesn't tell you what actually changed. RowEcho takes a before/after snapshot of selected small PostgreSQL test tables, executes your command, and produces a field-level interactive report and JSON.
 
-## Start the visual dashboard
+## Quick start
 
-With Python 3.10+ and Git, clone and run:
+With [uv](https://docs.astral.sh/uv/getting-started/installation/) installed and Python 3.10+ available, install directly from GitHub in one command (not PyPI):
+
+```sh
+uv tool install 'rowecho[postgres] @ git+https://github.com/N-NeelPatel/rowecho.git'
+```
+
+Launch `rowecho ui`, then select **Try checkout demo**. No PostgreSQL instance needed for the demo.
+
+Alternatively, clone and run the dependency-free demo with Python 3.10+:
 
 ```sh
 git clone https://github.com/N-NeelPatel/rowecho.git
@@ -59,6 +71,20 @@ Use a read-only database role for capture, a disposable test database, and non-s
 
 `--fail-on-change` exits 1 on any detected row change, useful in a test for idempotency. The demo deliberately shows a failing business invariant; running demo itself exits 0 because report creation succeeded.
 
+## For coding agents and CI
+
+The same CLI works without interactive prompts. Use `--json` for one machine-readable JSON object on stdout (no HTML/JSON files generated):
+
+```sh
+rowecho demo --json
+rowecho run --local-dev --table public.orders --max-rows 250 --json -- \
+  curl --fail-with-body -sS -X POST http://127.0.0.1:8000/test-checkout
+```
+
+Set `ROWECHO_DSN` in the environment, never in logs or command arguments. Select a disposable local test database, not production. Exit 0 means capture succeeded; exit 1 means the command or requested change gate failed (the JSON report is still emitted); exit 2 means an error and stderr provides the message. The command may already have changed data, so do not retry blindly.
+
+See [AGENTS.md](AGENTS.md) for machine-readable flow and safety guidance, and [the RowEcho skill](skills/rowecho/SKILL.md) for Codex or Claude Code. No extra agent-specific service is required.
+
 ## Boundaries
 
 - Loopback PostgreSQL only. Explicit `--local-dev`, selected 1–10 small tables; default 1,000 rows/table, maximum 10,000. Exceeding cap fails rather than truncating.
@@ -70,3 +96,5 @@ Use a read-only database role for capture, a disposable test database, and non-s
 - Early-stage software, MIT licensed. Use only on a disposable local development database.
 
 Run tests: `python -m unittest discover -s tests -v`.
+
+Optional browser smoke test: `pip install playwright && playwright install chromium && python tests/browser_smoke.py`.
