@@ -4,6 +4,7 @@ import decimal
 import hashlib
 import hmac
 import json
+import math
 import re
 from dataclasses import dataclass
 
@@ -19,7 +20,7 @@ def normalized(v):
     if v is None or isinstance(v, (bool, int, str)):
         return v
     if isinstance(v, float):
-        return {"$float": repr(v)}
+        return v if math.isfinite(v) else {"$float": repr(v)}
     if isinstance(v, decimal.Decimal):
         return {"$decimal": str(v)}
     if isinstance(v, (dt.datetime, dt.date, dt.time, dt.timedelta)):
@@ -32,8 +33,38 @@ def normalized(v):
         return {str(k): normalized(w) for k, w in v.items()}
     return {"$type": type(v).__name__, "value": str(v)}
 
+def decimal_identity(value):
+    # PostgreSQL numeric compares by value, not scale. Avoid Decimal.normalize(),
+    # which can round large values under the active decimal context.
+    if not value.is_finite():
+        return str(value)
+    if not value:
+        return [0, "0", 0]
+    sign, digits, exponent = value.as_tuple()
+    digits = list(digits)
+    while digits[-1] == 0:
+        digits.pop()
+        exponent += 1
+    return [sign, "".join(map(str, digits)), exponent]
+
+
+def comparison_value(value):
+    # Separate comparison identity from display serialization. JSON objects can
+    # contain the same field names as our display markers; they are not scalars.
+    if isinstance(value, dict):
+        return ["mapping", {k: comparison_value(v) for k, v in value.items()}]
+    if isinstance(value, (list, tuple)):
+        return ["sequence", [comparison_value(v) for v in value]]
+    if isinstance(value, decimal.Decimal):
+        return ["decimal", decimal_identity(value)]
+    if isinstance(value, float) and value == 0:
+        return ["scalar", "builtins", "float", 0.0]
+    typ = type(value)
+    return ["scalar", typ.__module__, typ.__qualname__, normalized(value)]
+
+
 def encode(v):
-    return json.dumps(normalized(v), sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return json.dumps(comparison_value(v), sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
 def table_name(value):
     parts = value.split(".")

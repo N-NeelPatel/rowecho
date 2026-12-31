@@ -52,20 +52,33 @@ def request_local(method, url, body, self_port):
             sock.settimeout(max(.01, deadline-time.monotonic()))
             sock.sendall(headers + raw)
             data = bytearray()
-            while b"\r\n\r\n" not in data:
+            consumed = 0
+            while True:
+                # A request may receive interim 100/103 headers first. Bound
+                # the aggregate headers, even if several arrive in one read.
+                boundary = data.find(b"\r\n\r\n")
+                if boundary >= 0:
+                    first_line = data[:boundary].split(b"\r\n", 1)[0]
+                    consumed += boundary + 4
+                    del data[:boundary+4]
+                    match = re.fullmatch(rb"HTTP/1\.[01] ([1-5][0-9][0-9])(?: .*)?", first_line)
+                    if not match or consumed > MAX_HEADERS:
+                        raise CaptureError("Unsupported HTTP response; request may already have changed data.")
+                    status = int(match.group(1))
+                    if status == 101:
+                        raise CaptureError("Protocol switching is unsupported; request may already have changed data.")
+                    if status >= 200:
+                        return status
+                    continue
                 left = deadline - time.monotonic()
-                if left <= 0 or len(data) >= MAX_HEADERS:
+                remaining = MAX_HEADERS - consumed - len(data)
+                if left <= 0 or remaining <= 0:
                     raise CaptureError("Response headers timed out or exceeded 32 KiB; request may already have changed data.")
                 sock.settimeout(left)
-                chunk = sock.recv(min(4096, MAX_HEADERS-len(data)))
+                chunk = sock.recv(min(4096, remaining))
                 if not chunk:
                     raise CaptureError("Incomplete HTTP response; request may already have changed data.")
                 data.extend(chunk)
-            first_line = data.split(b"\r\n",1)[0]
-            match = re.fullmatch(rb"HTTP/1\.[01] ([2-5][0-9][0-9])(?: .*)?", first_line)
-            if not match:
-                raise CaptureError("Unsupported HTTP response; request may already have changed data.")
-            return int(match.group(1))
     except CaptureError:
         raise
     except OSError:

@@ -15,12 +15,26 @@ from urllib.request import Request, urlopen
 from .core import CaptureError, Table, make_diff, parse_show, snapshot_postgres, table_name
 from .report import html_report
 
-def save_report(path, report):
+def report_paths(path):
+    """Preflight both destinations; exclusive writes still guard later races."""
     path = Path(path)
-    jsonpath = path.with_suffix(".json")
-    if path.suffix.lower() != ".html" or path.exists() or jsonpath.exists():
+    if path.suffix.lower() != ".html":
         raise CaptureError("Choose a new .html output path; reports never overwrite existing files.")
-    path.parent.mkdir(parents=True, exist_ok=True)
+    jsonpath = path.with_suffix(".json")
+    if os.path.lexists(path) or os.path.lexists(jsonpath):
+        raise CaptureError("Choose a new .html output path; reports never overwrite existing files.")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        raise CaptureError("Report directory could not be created.") from None
+    if not path.parent.is_dir() or not os.access(path.parent, os.W_OK | os.X_OK):
+        raise CaptureError("Report directory is not writable.")
+    return path, jsonpath
+
+
+def save_report(path, report):
+    path, jsonpath = report_paths(path)
+
     # Private files even if the caller explicitly opted into values.
     for filename, body in [(path, html_report(report)), (jsonpath, json.dumps(report, indent=2))]:
         fd = os.open(filename, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -94,24 +108,36 @@ def run(args):
     if not command:
         raise CaptureError("Supply a command after --, for example curl localhost:8000/test.")
     show = parse_show(args.show, {".".join(n) for n in names})
+    if not args.json:
+        report_paths(args.output or "rowecho.html")
     before = snapshot_postgres(dsn, names, args.max_rows)
     # No shell, command stdout/stderr, env, URL or argv in report.
     start = time.monotonic()
     try:
         completed = subprocess.run(command, timeout=args.timeout, check=False,
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except (OSError, subprocess.TimeoutExpired):
-        raise CaptureError("Command could not complete. No report was produced.") from None
+    except subprocess.TimeoutExpired:
+        raise CaptureError("Command timed out and may have changed data. No report was produced. No rollback was performed.") from None
+    except OSError:
+        raise CaptureError("Command could not start. No report was produced.") from None
     elapsed = round((time.monotonic() - start) * 1000, 1)
-    after = snapshot_postgres(dsn, names, args.max_rows)
+    try:
+        after = snapshot_postgres(dsn, names, args.max_rows)
+        events = make_diff(before, after, show, secrets.token_bytes(32))
+    except CaptureError as exc:
+        raise CaptureError(f"Command already ran; after-capture failed: {exc} No rollback was performed.") from None
     report = {"label":"Local request", "demo":False, "result":f"Command exit {completed.returncode}",
-              "duration_ms":elapsed, "tables":sorted(before), "events":make_diff(before,after,show,secrets.token_bytes(32)),
+              "duration_ms":elapsed, "tables":sorted(before), "events":events,
               "checks":[]}
-    if args.json:
-        print(json.dumps(report, ensure_ascii=True))
-    else:
-        save_report(args.output or "rowecho.html", report)
-        print(f"{len(report['events'])} changed rows")
+    try:
+        if args.json:
+            print(json.dumps(report, ensure_ascii=True))
+        else:
+            save_report(args.output or "rowecho.html", report)
+            print(f"{len(report['events'])} changed rows")
+    except (CaptureError, OSError):
+        detail = "report output failed" if args.json else "report output failed and files may be incomplete"
+        raise CaptureError(f"Command already ran; {detail}. No rollback was performed.") from None
     return 1 if completed.returncode or (args.fail_on_change and report["events"]) else 0
 
 def main(argv=None):
@@ -143,6 +169,8 @@ def main(argv=None):
                 raise CaptureError("Port must be between 0 and 65535.")
             return serve(args.port,not args.no_open)
         if args.mode == "demo":
+            if not args.json:
+                report_paths(args.output or "rowecho-demo.html")
             report = demo()
             if args.json:
                 print(json.dumps(report, ensure_ascii=True))
